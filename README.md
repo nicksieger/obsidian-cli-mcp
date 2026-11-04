@@ -63,6 +63,7 @@ Every tool accepts an optional `vault` parameter that overrides `OBSIDIAN_VAULT`
 | `note_read` | Read note content by name or path |
 | `note_create` | Create a note with optional content and template |
 | `note_update` | Replace a note's full content (uses `create --overwrite`) |
+| `note_patch` | Insert/replace content under a heading by writing directly to the file, without a full overwrite |
 | `note_append` | Append content to a note |
 | `note_prepend` | Prepend content to a note |
 | `note_move` | Move a note to a different folder |
@@ -140,3 +141,11 @@ Every tool accepts an optional `vault` parameter that overrides `OBSIDIAN_VAULT`
 - **Newlines in content**: pass `\n` in the `content` parameter to insert line breaks.
 - **Obsidian must be running**: the CLI communicates with the running Obsidian instance; tools
   will return an error if Obsidian is closed.
+- **`note_patch` writes directly to the vault file on disk** instead of going through the CLI/app,
+  so it needs the note's exact `path` (no fuzzy `file` matching) and resolves the vault directory
+  from Obsidian's own global config file. It does not require Obsidian to be running, and it
+  avoids the full-note-overwrite cost of `note_update` for large notes. If the note is open in an
+  editor, Obsidian will still reload and re-render it after the external change. Pass
+  `if_unmodified_since` to abort instead of clobbering a concurrent edit.
+- **CLI calls time out after 30s** and return an error instead of hanging if the Obsidian app is
+  unresponsive.

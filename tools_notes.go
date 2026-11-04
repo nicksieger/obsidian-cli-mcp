@@ -2,6 +2,11 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -123,6 +128,33 @@ func registerNoteTools(s *server.MCPServer) {
 		),
 		vaultOpt(),
 	), noteDeleteHandler)
+
+	s.AddTool(mcp.NewTool("note_patch",
+		mcp.WithDescription("Insert or replace content under a heading, without rewriting the rest of the note. "+
+			"Writes directly to the file on disk (bypasses the CLI/app), so it works even on large notes "+
+			"without a full-note overwrite."),
+		mcp.WithString("path",
+			mcp.Required(),
+			mcp.Description("Exact note path, relative to the vault root (e.g. folder/note.md)"),
+		),
+		mcp.WithString("heading",
+			mcp.Required(),
+			mcp.Description("Heading line to anchor on, exactly as it appears in the note (e.g. \"## Queue\")"),
+		),
+		mcp.WithString("content",
+			mcp.Required(),
+			mcp.Description("Content to insert; use \\n for newlines"),
+		),
+		mcp.WithString("mode",
+			mcp.Description("\"after\" to insert right after the heading (default), or \"replace\" to replace "+
+				"everything under the heading up to the next heading of the same or higher level"),
+		),
+		mcp.WithString("if_unmodified_since",
+			mcp.Description("RFC3339 timestamp; aborts if the file's mtime is newer, to avoid clobbering a "+
+				"concurrent edit. Omit to skip this check."),
+		),
+		vaultOpt(),
+	), notePatchHandler)
 
 	s.AddTool(mcp.NewTool("note_info",
 		mcp.WithDescription("Get file metadata (size, dates, path) for an Obsidian note"),
@@ -314,4 +346,120 @@ func noteInfoHandler(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolR
 		return toolError(err.Error())
 	}
 	return toolOK(out)
+}
+
+func notePatchHandler(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	path, err := req.RequireString("path")
+	if err != nil {
+		return toolError(err.Error())
+	}
+	heading, err := req.RequireString("heading")
+	if err != nil {
+		return toolError(err.Error())
+	}
+	content, err := req.RequireString("content")
+	if err != nil {
+		return toolError(err.Error())
+	}
+	mode := req.GetString("mode", "after")
+	if mode != "after" && mode != "replace" {
+		return toolError(`mode must be "after" or "replace"`)
+	}
+
+	dir, err := vaultDir(vaultFromReq(req))
+	if err != nil {
+		return toolError(err.Error())
+	}
+	fullPath := filepath.Join(dir, path)
+
+	info, err := os.Stat(fullPath)
+	if err != nil {
+		return toolError(fmt.Sprintf("reading note: %v", err))
+	}
+	if since := req.GetString("if_unmodified_since", ""); since != "" {
+		cutoff, err := time.Parse(time.RFC3339, since)
+		if err != nil {
+			return toolError(fmt.Sprintf("if_unmodified_since: %v", err))
+		}
+		if info.ModTime().After(cutoff) {
+			return toolError("note modified since if_unmodified_since; aborting to avoid clobbering a concurrent edit")
+		}
+	}
+
+	data, err := os.ReadFile(fullPath)
+	if err != nil {
+		return toolError(fmt.Sprintf("reading note: %v", err))
+	}
+
+	patched, err := patchSection(string(data), heading, content, mode)
+	if err != nil {
+		return toolError(err.Error())
+	}
+
+	if err := writeFileAtomic(fullPath, patched, info.Mode()); err != nil {
+		return toolError(fmt.Sprintf("writing note: %v", err))
+	}
+	return toolOK("patched " + path)
+}
+
+// patchSection inserts content immediately after heading ("after" mode), or
+// replaces everything between heading and the next heading of the same or
+// higher level ("replace" mode).
+func patchSection(doc, heading, content, mode string) (string, error) {
+	lines := strings.Split(doc, "\n")
+	headingLevel := headingLevelOf(heading)
+	if headingLevel == 0 {
+		return "", fmt.Errorf("heading %q is not a valid markdown heading", heading)
+	}
+
+	start := -1
+	for i, l := range lines {
+		if strings.TrimSpace(l) == strings.TrimSpace(heading) {
+			start = i
+			break
+		}
+	}
+	if start == -1 {
+		return "", fmt.Errorf("heading %q not found", heading)
+	}
+
+	end := len(lines)
+	for i := start + 1; i < len(lines); i++ {
+		if lvl := headingLevelOf(lines[i]); lvl > 0 && lvl <= headingLevel {
+			end = i
+			break
+		}
+	}
+
+	out := append([]string{}, lines[:start+1]...)
+	out = append(out, strings.Split(content, "\n")...)
+	switch {
+	case mode == "after":
+		out = append(out, lines[start+1:end]...)
+	case end < len(lines) && (len(out) == 0 || out[len(out)-1] != ""):
+		// Preserve the blank-line separator before the next heading that
+		// "replace" mode would otherwise swallow along with the old body.
+		out = append(out, "")
+	}
+	out = append(out, lines[end:]...)
+	return strings.Join(out, "\n"), nil
+}
+
+// headingLevelOf returns the markdown heading level of line (1-6), or 0 if
+// line is not a heading.
+func headingLevelOf(line string) int {
+	trimmed := strings.TrimLeft(line, "#")
+	level := len(line) - len(trimmed)
+	if level == 0 || level > 6 || !strings.HasPrefix(trimmed, " ") {
+		return 0
+	}
+	return level
+}
+
+func writeFileAtomic(path, content string, mode os.FileMode) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(content), mode); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
