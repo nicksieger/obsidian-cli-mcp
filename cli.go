@@ -48,7 +48,11 @@ func runObsidian(vault, command string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), cliTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "obsidian", cmdArgs...)
+	bin, err := findObsidian()
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.CommandContext(ctx, bin, cmdArgs...)
 	out, err := cmd.CombinedOutput()
 	output := strings.TrimSpace(string(out))
 	if ctx.Err() == context.DeadlineExceeded {
@@ -61,6 +65,40 @@ func runObsidian(vault, command string, args ...string) (string, error) {
 		return "", fmt.Errorf("obsidian: %v", err)
 	}
 	return output, nil
+}
+
+// findObsidian returns the path to the obsidian executable. It prefers
+// "obsidian" on $PATH and falls back to the app's default install location
+// for the current OS.
+func findObsidian() (string, error) {
+	if p, err := exec.LookPath("obsidian"); err == nil {
+		return p, nil
+	}
+	for _, p := range obsidianAppPaths() {
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("obsidian not found on $PATH or in the default %s install locations", runtime.GOOS)
+}
+
+// obsidianAppPaths lists default install locations of the Obsidian executable.
+func obsidianAppPaths() []string {
+	home, _ := os.UserHomeDir()
+	switch runtime.GOOS {
+	case "darwin":
+		return []string{
+			"/Applications/Obsidian.app/Contents/MacOS/Obsidian",
+			filepath.Join(home, "Applications", "Obsidian.app", "Contents", "MacOS", "Obsidian"),
+		}
+	case "windows":
+		return []string{
+			filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "Obsidian", "Obsidian.exe"),
+			filepath.Join(os.Getenv("ProgramFiles"), "Obsidian", "Obsidian.exe"),
+		}
+	default:
+		return []string{"/opt/Obsidian/obsidian", "/opt/obsidian/obsidian"}
+	}
 }
 
 // vaultDir resolves the filesystem path of a vault by name, reading
