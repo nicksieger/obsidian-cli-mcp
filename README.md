@@ -43,6 +43,26 @@ Add to your MCP client's config:
 }
 ```
 
+### Read-only mode
+
+Start the server with `-read-only` to expose only tools that cannot change the vault:
+
+```json
+{
+  "mcpServers": {
+    "obsidian": {
+      "command": "obsidian-cli-mcp",
+      "args": ["-read-only"]
+    }
+  }
+}
+```
+
+The mutating tools are not listed and cannot be called. These are `note_create`, `note_update`,
+`note_patch`, `note_append`, `note_prepend`, `note_move`, `note_rename`, `note_delete`,
+`daily_note_append`, `daily_note_prepend`, `property_set`, `property_remove` and `task_toggle`.
+Without the flag, all tools are available.
+
 ### Environment variables
 
 | Variable | Description |
