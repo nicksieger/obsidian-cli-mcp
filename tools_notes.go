@@ -143,7 +143,7 @@ func registerNoteTools(s *server.MCPServer) {
 		),
 		mcp.WithString("content",
 			mcp.Required(),
-			mcp.Description("Content to insert; use \\n for newlines, \\t for tabs, \\\\ for a backslash"),
+			mcp.Description("Content to insert; use \\n for newlines, \\t for tabs"),
 		),
 		mcp.WithString("mode",
 			mcp.Description("\"after\" to insert right after the heading (default), or \"replace\" to replace "+
@@ -402,36 +402,12 @@ func notePatchHandler(_ context.Context, req mcp.CallToolRequest) (*mcp.CallTool
 	return toolOK("patched " + path)
 }
 
-// decodeEscapes turns the two-character sequences \n, \t and \\ into a newline,
-// a tab and a backslash. Other backslashes stay as they are.
-// shortcut: the siblings let the Obsidian CLI decode, and the CLI's rule for \\ is
-// not verified; check it against the app if the two ever differ.
-func decodeEscapes(s string) string {
-	if !strings.Contains(s, `\`) {
-		return s
-	}
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\\' && i+1 < len(s) {
-			switch s[i+1] {
-			case 'n':
-				b.WriteByte('\n')
-				i++
-				continue
-			case 't':
-				b.WriteByte('\t')
-				i++
-				continue
-			case '\\':
-				b.WriteByte('\\')
-				i++
-				continue
-			}
-		}
-		b.WriteByte(s[i])
-	}
-	return b.String()
-}
+// escapeDecoder matches the Obsidian CLI, which the sibling tools rely on: it
+// replaces only \n and \t. A backslash is not an escape, so \\n becomes a
+// backslash followed by a newline, and there is no way to write a literal \n.
+var escapeDecoder = strings.NewReplacer(`\n`, "\n", `\t`, "\t")
+
+func decodeEscapes(s string) string { return escapeDecoder.Replace(s) }
 
 // patchSection inserts content immediately after heading ("after" mode), or
 // replaces everything between heading and the next heading of the same or

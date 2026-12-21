@@ -70,7 +70,7 @@ func TestPatchSectionDecodesEscapes(t *testing.T) {
 		{"replace newline", `a\nb`, "replace", "# Title\n\n## Queue\na\nb\n\n## Next\nbody\n"},
 		{"replace tab", `a\tb`, "replace", "# Title\n\n## Queue\na\tb\n\n## Next\nbody\n"},
 		{"replace real newline", "a\nb", "replace", "# Title\n\n## Queue\na\nb\n\n## Next\nbody\n"},
-		{"escaped backslash", `a\\nb`, "after", "# Title\n\n## Queue\na\\nb\nold\n\n## Next\nbody\n"},
+		{"backslash before n", `a\\nb`, "after", "# Title\n\n## Queue\na\\\nb\nold\n\n## Next\nbody\n"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -83,6 +83,7 @@ func TestPatchSectionDecodesEscapes(t *testing.T) {
 
 func TestDecodeEscapes(t *testing.T) {
 	assert.Equal(t, "a\nb\tc", decodeEscapes(`a\nb\tc`))
-	assert.Equal(t, `a\nb`, decodeEscapes(`a\\nb`))
-	assert.Equal(t, `a\xb\`, decodeEscapes(`a\xb\`))
+	// Same results as the Obsidian CLI (checked by hand against the app).
+	assert.Equal(t, "x\\\ny", decodeEscapes(`x\\ny`))
+	assert.Equal(t, `C:\xdir\\`, decodeEscapes(`C:\xdir\\`))
 }
