@@ -143,7 +143,7 @@ func registerNoteTools(s *server.MCPServer) {
 		),
 		mcp.WithString("content",
 			mcp.Required(),
-			mcp.Description("Content to insert; use \\n for newlines"),
+			mcp.Description("Content to insert; use \\n for newlines, \\t for tabs"),
 		),
 		mcp.WithString("mode",
 			mcp.Description("\"after\" to insert right after the heading (default), or \"replace\" to replace "+
@@ -402,10 +402,18 @@ func notePatchHandler(_ context.Context, req mcp.CallToolRequest) (*mcp.CallTool
 	return toolOK("patched " + path)
 }
 
+// escapeDecoder matches the Obsidian CLI, which the sibling tools rely on: it
+// replaces only \n and \t. A backslash is not an escape, so \\n becomes a
+// backslash followed by a newline, and there is no way to write a literal \n.
+var escapeDecoder = strings.NewReplacer(`\n`, "\n", `\t`, "\t")
+
+func decodeEscapes(s string) string { return escapeDecoder.Replace(s) }
+
 // patchSection inserts content immediately after heading ("after" mode), or
 // replaces everything between heading and the next heading of the same or
 // higher level ("replace" mode).
 func patchSection(doc, heading, content, mode string) (string, error) {
+	content = decodeEscapes(content)
 	lines := strings.Split(doc, "\n")
 	headingLevel := headingLevelOf(heading)
 	if headingLevel == 0 {
